@@ -2,3 +2,4 @@ node_modules
 dist
 *.local
 .claude/bash-history.log
+.claude/prompt-history.log
