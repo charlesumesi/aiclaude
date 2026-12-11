@@ -6,6 +6,7 @@ import { useAsyncData } from '../hooks/useAsyncData.js'
 import Avatar from '../components/Avatar.jsx'
 import MemberBadge from '../components/MemberBadge.jsx'
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
+import { parseAmount, penceToInput } from '../utils/money.js'
 
 async function loadGroup(groupId, userId) {
   const group = await storage.getGroup(groupId)
@@ -78,6 +79,95 @@ function RenameForm({ group, onSaved }) {
   )
 }
 
+// Budget form. Blank and Save, or "Remove budget", clears it. Like RenameForm
+// it stays mounted across reloads so it can confirm what happened.
+function BudgetForm({ group, onSaved }) {
+  const [input, setInput] = useState(group.budget ? penceToInput(group.budget) : '')
+  const [error, setError] = useState('')
+  const [status, setStatus] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  const blank = input.trim() === ''
+  const parsed = blank ? null : parseAmount(input)
+  const unchanged = blank ? group.budget === null : parsed === group.budget
+
+  async function save(budget) {
+    setStatus('')
+    setError('')
+    setSaving(true)
+    try {
+      await storage.setGroupBudget(group.id, budget)
+      setInput(budget ? penceToInput(budget) : '')
+      setStatus(budget ? 'Saved' : 'Budget removed')
+      onSaved()
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function handleSubmit(e) {
+    e.preventDefault()
+    if (!blank && parsed === null) {
+      setStatus('')
+      return setError('Enter an amount above £0, or leave it blank for no budget.')
+    }
+    save(parsed)
+  }
+
+  return (
+    <form onSubmit={handleSubmit} className="card space-y-4 px-5 py-5 sm:px-8 sm:py-7" noValidate>
+      <div>
+        <label htmlFor="group-budget" className="label">
+          Trip budget <span className="font-normal text-ink-3">(optional)</span>
+        </label>
+        <div className="flex flex-col gap-3 sm:flex-row">
+          <div className="relative sm:max-w-60 sm:flex-1">
+            <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-sm text-ink-3">
+              £
+            </span>
+            <input
+              id="group-budget"
+              inputMode="decimal"
+              className={`input pl-7 tabular-nums ${error ? 'border-danger' : ''}`}
+              placeholder="No budget"
+              value={input}
+              aria-invalid={error ? true : undefined}
+              aria-describedby="group-budget-status group-budget-help"
+              onChange={(e) => {
+                setInput(e.target.value)
+                setError('')
+                setStatus('')
+              }}
+            />
+          </div>
+          <button type="submit" disabled={saving || unchanged} className="btn btn-primary shrink-0">
+            Save budget
+          </button>
+          {group.budget !== null && (
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => save(null)}
+              className="btn btn-secondary shrink-0"
+            >
+              Remove budget
+            </button>
+          )}
+        </div>
+        <p id="group-budget-status" aria-live="polite" className="mt-1.5 text-sm">
+          {error && <span className="text-danger">{error}</span>}
+          {status && !error && <span className="text-ink-3">{status}</span>}
+        </p>
+        <p id="group-budget-help" className="mt-1 text-xs text-ink-3">
+          The total the whole group plans to spend. Leave it blank for no budget.
+        </p>
+      </div>
+    </form>
+  )
+}
+
 export default function GroupSettings() {
   useDocumentTitle('Group Settings')
   const { id } = useParams()
@@ -144,6 +234,13 @@ export default function GroupSettings() {
           Name
         </h2>
         <RenameForm key={group.id} group={group} onSaved={reload} />
+      </section>
+
+      <section aria-labelledby="budget-heading">
+        <h2 id="budget-heading" className="section-title">
+          Budget
+        </h2>
+        <BudgetForm key={group.id} group={group} onSaved={reload} />
       </section>
 
       <section aria-labelledby="members-heading">

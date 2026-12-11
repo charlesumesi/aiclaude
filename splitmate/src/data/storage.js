@@ -32,7 +32,7 @@ function check({ data, error }, message) {
 }
 
 const GROUP_FIELDS =
-  'id, name, created_by, created_at, is_deleted, deleted_at, deleted_by,' +
+  'id, name, budget, created_by, created_at, is_deleted, deleted_at, deleted_by,' +
   ' group_members(email, user_id, status, created_at, profiles(name))'
 
 const EXPENSE_FIELDS =
@@ -56,6 +56,8 @@ function toGroup(row) {
   return {
     id: row.id,
     name: row.name,
+    // Total trip budget in pence, or null for none. Set in Create Group or Group Settings.
+    budget: row.budget ?? null,
     createdBy: row.created_by,
     createdAt: row.created_at,
     isDeleted: row.is_deleted,
@@ -179,7 +181,8 @@ export async function getGroup(id) {
   return toGroup(check(res))
 }
 
-export async function createGroup({ name, creatorId, memberEmails }) {
+// budget: optional total in pence (a positive integer), or null for none.
+export async function createGroup({ name, creatorId, memberEmails, budget = null }) {
   const creator = await getUserById(creatorId)
   if (!creator) throw new Error('Creator not found')
 
@@ -189,7 +192,7 @@ export async function createGroup({ name, creatorId, memberEmails }) {
   const group = check(
     await supabase
       .from('groups')
-      .insert({ name: name.trim(), created_by: creatorId })
+      .insert({ name: name.trim(), created_by: creatorId, budget })
       .select('id')
       .single(),
     "Couldn't create the group",
@@ -220,7 +223,7 @@ export async function softDeleteGroup(groupId, deletedBy) {
 
 // ---------- group settings ----------
 //
-// Only the group's creator may rename it or remove members. The database
+// Only the group's creator may rename it, change its budget or remove members. The database
 // enforces that (a trigger on groups, and the remove_group_member function);
 // the UI just doesn't offer these to anyone else.
 
@@ -230,6 +233,20 @@ export async function renameGroup(groupId, name) {
   const rows = check(
     await supabase.from('groups').update({ name: trimmed }).eq('id', groupId).select('id'),
     "Couldn't rename the group",
+  )
+  if (!rows.length) throw new Error('Group not found')
+  return getGroup(groupId)
+}
+
+// budget: total in pence (a positive integer), or null to remove the budget.
+// The database refuses it unless the caller is the group's creator.
+export async function setGroupBudget(groupId, budget) {
+  if (budget !== null && !(Number.isSafeInteger(budget) && budget > 0)) {
+    throw new Error('Enter an amount above £0, or leave it blank for no budget.')
+  }
+  const rows = check(
+    await supabase.from('groups').update({ budget }).eq('id', groupId).select('id'),
+    "Couldn't save the budget",
   )
   if (!rows.length) throw new Error('Group not found')
   return getGroup(groupId)
@@ -532,7 +549,13 @@ export async function importGroups(data) {
 
     const res = await supabase
       .from('groups')
-      .insert({ id: g.id, name: g.name, created_at: g.createdAt })
+      .insert({
+        id: g.id,
+        name: g.name,
+        created_at: g.createdAt,
+        // Older files have no budget; anything that isn't a positive whole number is dropped.
+        budget: Number.isSafeInteger(g.budget) && g.budget > 0 ? g.budget : null,
+      })
       .select('id')
       .single()
     // 23505: the id already exists but belongs to a group this user isn't in.
