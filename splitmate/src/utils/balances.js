@@ -6,14 +6,25 @@
 const EXACT_LIMIT = 15
 
 // Net balance per member email, in pence. Positive = owed money, negative = owes.
-export function computeNetBalances(memberEmails, expenses) {
+//
+// Settlements ({ from, to, amount }) are payments already made to settle up:
+// `from` paid `to`, so the payer's debt shrinks (net[from] += amount) and the
+// receiver is owed less (net[to] -= amount). Deleted expenses and settlements
+// are skipped.
+export function computeNetBalances(memberEmails, expenses, settlements = []) {
   const net = new Map(memberEmails.map((e) => [e, 0]))
+  const add = (email, amount) => net.set(email, (net.get(email) ?? 0) + amount)
   for (const expense of expenses) {
     if (expense.isDeleted) continue
-    net.set(expense.paidBy, (net.get(expense.paidBy) ?? 0) + expense.amount)
+    add(expense.paidBy, expense.amount)
     for (const split of expense.splits ?? []) {
-      net.set(split.email, (net.get(split.email) ?? 0) - split.amount)
+      add(split.email, -split.amount)
     }
+  }
+  for (const s of settlements) {
+    if (s.isDeleted) continue
+    add(s.from, s.amount)
+    add(s.to, -s.amount)
   }
   return net
 }

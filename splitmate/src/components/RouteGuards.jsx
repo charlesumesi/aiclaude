@@ -15,7 +15,8 @@ export function RequireAuth() {
   const location = useLocation()
   if (loading) return <FullPageSpinner />
   if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
-  return <Outlet />
+  // Keyed by user so the whole signed-in tree remounts if the account changes.
+  return <Outlet key={user.id} />
 }
 
 // Landing, login and register: signed-in users are sent to the dashboard.

@@ -1,225 +1,272 @@
-// The only module in the app that touches localStorage.
+// The app's data layer. All app data lives in Supabase (Postgres); this is the
+// only module that reads or writes it. The rest of the app sees the same
+// camelCase shapes and async functions it always has.
 //
-// Every function is async even though localStorage is synchronous, so the rest
-// of the app already treats data access as async. Swapping this file for a
-// Supabase implementation later should not require changes elsewhere.
+// Tables: profiles (one per auth user), groups, group_members, expenses,
+// expense_splits, settlements. Row Level Security on the server decides what the
+// signed-in user may see: only groups they're an active member of, and those
+// groups' members, expenses, splits and settlements.
 //
-// Money is always stored as integer pence to avoid floating point errors.
-// Group members are identified by their (lowercased) email, because pending
-// members don't have a user id yet.
+// Money is always integer pence. Group members are identified by their
+// (lowercased) email, because pending members don't have a user id yet.
 
-const KEYS = {
-  users: 'splitmate.users',
-  groups: 'splitmate.groups',
-  expenses: 'splitmate.expenses',
-  session: 'splitmate.session',
-  seeded: 'splitmate.seeded',
-}
-
-const TEST_USERS = [
-  { name: 'Charles', email: 'charles@test.com', password: 'password' },
-  { name: 'Bob', email: 'bob@test.com', password: 'password' },
-  { name: 'Rahul', email: 'rahul@test.com', password: 'password' },
-  { name: 'Eva', email: 'eva@test.com', password: 'password' },
-]
-
-// ---------- low-level helpers ----------
-
-function read(key, fallback) {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? JSON.parse(raw) : fallback
-  } catch {
-    return fallback
-  }
-}
-
-function write(key, value) {
-  localStorage.setItem(key, JSON.stringify(value))
-}
-
-function newId() {
-  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-}
+import { supabase } from '../lib/supabase.js'
 
 export function normaliseEmail(email) {
-  return String(email ?? '').trim().toLowerCase()
+  return String(email ?? '')
+    .trim()
+    .toLowerCase()
 }
 
-// Strip the password before a user leaves this module (except for auth).
-function publicUser(user) {
-  if (!user) return null
-  const { password: _password, ...rest } = user
-  return rest
+// ---------- helpers ----------
+
+// Supabase returns { data, error }; turn errors into thrown Errors so callers
+// can keep using try/catch.
+function check({ data, error }, message) {
+  if (error) {
+    const err = new Error(message ? `${message}: ${error.message}` : error.message)
+    err.code = error.code
+    throw err
+  }
+  return data
 }
 
-// ---------- seeding ----------
+const GROUP_FIELDS =
+  'id, name, created_by, created_at, is_deleted, deleted_at, deleted_by,' +
+  ' group_members(email, user_id, status, created_at, profiles(name))'
 
-// Ask the browser to treat our data as persistent so it isn't cleared when
-// disk space runs low. Browsers may say no; that's fine, data is still saved.
-async function requestPersistentStorage() {
-  try {
-    if (navigator.storage?.persist && !(await navigator.storage.persisted())) {
-      await navigator.storage.persist()
-    }
-  } catch {
-    // Not supported, nothing to do.
+const EXPENSE_FIELDS =
+  'id, group_id, description, notes, amount, date, paid_by, category, split_type,' +
+  ' created_by, created_at, is_deleted, deleted_at, deleted_by,' +
+  ' expense_splits(email, amount)'
+
+// Members come back in the order they were added (creator first). The email
+// tiebreak keeps the order stable for rows added in the same instant.
+function byJoinOrder(a, b) {
+  return (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.email.localeCompare(b.email)
+}
+
+function toUser(row) {
+  if (!row) return null
+  return { id: row.id, name: row.name, email: row.email, createdAt: row.created_at }
+}
+
+function toGroup(row) {
+  if (!row) return null
+  return {
+    id: row.id,
+    name: row.name,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    isDeleted: row.is_deleted,
+    deletedAt: row.deleted_at,
+    deletedBy: row.deleted_by,
+    // Active and pending members both; the UI decides how to show each.
+    members: [...(row.group_members ?? [])].sort(byJoinOrder).map((m) => ({
+      email: m.email,
+      userId: m.user_id,
+      status: m.status,
+      name: m.profiles?.name ?? null,
+    })),
   }
 }
 
-export async function ensureSeeded() {
-  requestPersistentStorage()
-  if (read(KEYS.seeded, false)) return
-  const users = read(KEYS.users, [])
-  const now = new Date().toISOString()
-  for (const t of TEST_USERS) {
-    if (!users.some((u) => u.email === t.email)) {
-      users.push({ id: newId(), ...t, createdAt: now })
-    }
+function toExpense(row, memberOrder = []) {
+  const position = (email) => {
+    const i = memberOrder.indexOf(email)
+    return i === -1 ? Infinity : i
   }
-  write(KEYS.users, users)
-  write(KEYS.seeded, true)
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    description: row.description,
+    notes: row.notes ?? '',
+    amount: row.amount,
+    date: row.date,
+    paidBy: row.paid_by,
+    category: row.category,
+    splitType: row.split_type,
+    splits: [...(row.expense_splits ?? [])]
+      .sort((a, b) => position(a.email) - position(b.email))
+      .map((s) => ({ email: s.email, amount: s.amount })),
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    isDeleted: row.is_deleted,
+    deletedAt: row.deleted_at,
+    deletedBy: row.deleted_by,
+  }
+}
+
+async function currentUserEmail() {
+  const { data } = await supabase.auth.getSession()
+  return normaliseEmail(data.session?.user?.email)
+}
+
+// Adds members one request at a time so each gets its own created_at, which
+// is what keeps member order (and so who gets leftover pennies in an equal
+// split) the same as the order they were added in. A database trigger sets
+// user_id and active/pending from whether the email has an account.
+async function insertMembers(groupId, emails) {
+  for (const email of emails) {
+    check(
+      await supabase.from('group_members').insert({ group_id: groupId, email }),
+      `Couldn't add ${email}`,
+    )
+  }
 }
 
 // ---------- users ----------
 
 export async function getUserById(id) {
-  return publicUser(read(KEYS.users, []).find((u) => u.id === id))
+  const res = await supabase
+    .from('profiles')
+    .select('id, name, email, created_at')
+    .eq('id', id)
+    .maybeSingle()
+  return toUser(check(res))
 }
 
+// Only finds people the current user can see: themselves and anyone they
+// already share a group with. Anyone else is shown as pending when added to a
+// new group, and the database marks them active on save if they have an account.
 export async function findUserByEmail(email) {
-  const e = normaliseEmail(email)
-  return publicUser(read(KEYS.users, []).find((u) => u.email === e))
+  const res = await supabase
+    .from('profiles')
+    .select('id, name, email, created_at')
+    .eq('email', normaliseEmail(email))
+    .maybeSingle()
+  return toUser(check(res))
 }
 
-// Returns the full record including password. Only AuthContext should call this.
-export async function getUserRecordByEmail(email) {
-  const e = normaliseEmail(email)
-  return read(KEYS.users, []).find((u) => u.email === e) ?? null
-}
-
-export async function createUser({ name, email, password }) {
-  const users = read(KEYS.users, [])
-  const e = normaliseEmail(email)
-  if (users.some((u) => u.email === e)) {
-    throw new Error('An account with this email already exists')
-  }
-  const user = {
-    id: newId(),
-    name: name.trim(),
-    email: e,
-    password,
-    createdAt: new Date().toISOString(),
-  }
-  users.push(user)
-  write(KEYS.users, users)
-
-  // Anyone who was invited to a group before registering becomes active now.
-  const groups = read(KEYS.groups, [])
-  let changed = false
-  for (const g of groups) {
-    for (const m of g.members) {
-      if (m.email === e && m.status === 'pending') {
-        m.status = 'active'
-        m.userId = user.id
-        changed = true
-      }
-    }
-  }
-  if (changed) write(KEYS.groups, groups)
-
-  return publicUser(user)
-}
-
-// ---------- session ----------
-
-export async function getSessionUserId() {
-  return read(KEYS.session, null)?.userId ?? null
-}
-
-export async function setSessionUserId(userId) {
-  write(KEYS.session, { userId })
-}
-
-export async function clearSession() {
-  localStorage.removeItem(KEYS.session)
+// Called by AuthContext after every sign-in. The profile row is created by a
+// database trigger when the account is made; this just reads it back in the
+// app's user shape, falling back to what the auth user carries.
+export async function syncAuthUser({ id, email, name }) {
+  const profile = await getUserById(id).catch(() => null)
+  if (profile) return profile
+  return { id, email: normaliseEmail(email), name: name || normaliseEmail(email).split('@')[0] }
 }
 
 // ---------- groups ----------
 
-// Adds display info to members: active members get their current name.
-function withMemberNames(group, users) {
-  return {
-    ...group,
-    members: group.members.map((m) => {
-      const user = m.userId ? users.find((u) => u.id === m.userId) : null
-      return { ...m, name: user?.name ?? null }
-    }),
-  }
-}
-
+// Groups the user is an active member of, with all members (active and pending).
 export async function getGroupsForUser(userId) {
-  const users = read(KEYS.users, [])
-  return read(KEYS.groups, [])
-    .filter(
-      (g) => !g.isDeleted && g.members.some((m) => m.userId === userId && m.status === 'active'),
-    )
-    .map((g) => withMemberNames(g, users))
+  const mine = check(
+    await supabase
+      .from('group_members')
+      .select('group_id')
+      .eq('user_id', userId)
+      .eq('status', 'active'),
+  )
+  const ids = mine.map((m) => m.group_id)
+  if (!ids.length) return []
+
+  const rows = check(
+    await supabase.from('groups').select(GROUP_FIELDS).in('id', ids).eq('is_deleted', false),
+  )
+  return rows.map(toGroup)
 }
 
 export async function getGroup(id) {
-  const group = read(KEYS.groups, []).find((g) => g.id === id && !g.isDeleted)
-  return group ? withMemberNames(group, read(KEYS.users, [])) : null
+  const res = await supabase
+    .from('groups')
+    .select(GROUP_FIELDS)
+    .eq('id', id)
+    .eq('is_deleted', false)
+    .maybeSingle()
+  // An invalid id (not a uuid) is the same as a missing group.
+  if (res.error?.code === '22P02') return null
+  return toGroup(check(res))
 }
 
 export async function createGroup({ name, creatorId, memberEmails }) {
-  const users = read(KEYS.users, [])
-  const creator = users.find((u) => u.id === creatorId)
+  const creator = await getUserById(creatorId)
   if (!creator) throw new Error('Creator not found')
 
   const emails = [creator.email, ...memberEmails.map(normaliseEmail)]
   const unique = [...new Set(emails.filter(Boolean))]
 
-  const members = unique.map((email) => {
-    const user = users.find((u) => u.email === email)
-    return user
-      ? { email, userId: user.id, status: 'active' }
-      : { email, userId: null, status: 'pending' }
-  })
+  const group = check(
+    await supabase
+      .from('groups')
+      .insert({ name: name.trim(), created_by: creatorId })
+      .select('id')
+      .single(),
+    "Couldn't create the group",
+  )
 
-  const group = {
-    id: newId(),
-    name: name.trim(),
-    createdBy: creatorId,
-    createdAt: new Date().toISOString(),
-    members,
+  try {
+    await insertMembers(group.id, unique)
+  } catch (err) {
+    // Rows are never removed, so hide the half-made group instead.
+    await softDeleteGroup(group.id, creatorId).catch(() => {})
+    throw err
   }
-  const groups = read(KEYS.groups, [])
-  groups.push(group)
-  write(KEYS.groups, groups)
-  return withMemberNames(group, users)
+
+  return getGroup(group.id)
 }
 
-// Like expenses, a group is only flagged as deleted, never removed, so it can
-// be recovered from localStorage if deleted by mistake.
+// Never removes the row, only flags it.
 export async function softDeleteGroup(groupId, deletedBy) {
-  const groups = read(KEYS.groups, [])
-  const group = groups.find((g) => g.id === groupId)
-  if (!group) throw new Error('Group not found')
-  group.isDeleted = true
-  group.deletedAt = new Date().toISOString()
-  group.deletedBy = deletedBy
-  write(KEYS.groups, groups)
+  const rows = check(
+    await supabase
+      .from('groups')
+      .update({ is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: deletedBy })
+      .eq('id', groupId)
+      .select('id'),
+  )
+  if (!rows.length) throw new Error('Group not found')
+}
+
+// ---------- group settings ----------
+//
+// Only the group's creator may rename it or remove members. The database
+// enforces that (a trigger on groups, and the remove_group_member function);
+// the UI just doesn't offer these to anyone else.
+
+export async function renameGroup(groupId, name) {
+  const trimmed = String(name ?? '').trim()
+  if (!trimmed) throw new Error('Please give the group a name')
+  const rows = check(
+    await supabase.from('groups').update({ name: trimmed }).eq('id', groupId).select('id'),
+    "Couldn't rename the group",
+  )
+  if (!rows.length) throw new Error('Group not found')
+  return getGroup(groupId)
+}
+
+// Refused by the database if the member paid for, shares in, or is part of a
+// settlement in any of the group's expenses.
+export async function removeGroupMember(groupId, email) {
+  const { error } = await supabase.rpc('remove_group_member', {
+    p_group_id: groupId,
+    p_email: normaliseEmail(email),
+  })
+  if (error?.hint === 'member_has_expenses' || error?.message?.includes('existing expenses')) {
+    const err = new Error('Cannot remove — member has existing expenses.')
+    err.code = 'member_has_expenses'
+    throw err
+  }
+  check({ error }, "Couldn't remove this member")
 }
 
 // ---------- expenses ----------
 
-// Soft-deleted expenses are excluded unless includeDeleted is set.
-export async function getExpenses(groupId, { includeDeleted = false } = {}) {
-  return read(KEYS.expenses, []).filter(
-    (e) => e.groupId === groupId && (includeDeleted || !e.isDeleted),
-  )
+// Never returns soft-deleted expenses.
+export async function getExpenses(groupId) {
+  const [expenses, members] = await Promise.all([
+    supabase
+      .from('expenses')
+      .select(EXPENSE_FIELDS)
+      .eq('group_id', groupId)
+      .eq('is_deleted', false)
+      .order('created_at', { ascending: true }),
+    supabase.from('group_members').select('email, created_at').eq('group_id', groupId),
+  ])
+  const order = check(members)
+    .sort(byJoinOrder)
+    .map((m) => m.email)
+  return check(expenses).map((row) => toExpense(row, order))
 }
 
 // expense: { groupId, description, notes (string, '' if none), amount (pence),
@@ -234,96 +281,342 @@ export async function addExpense(expense) {
     throw new Error("The split amounts don't add up to the total")
   }
 
-  const record = {
-    id: newId(),
-    ...expense,
-    notes: typeof expense.notes === 'string' ? expense.notes.trim() : '',
-    isDeleted: false,
-    createdAt: new Date().toISOString(),
+  const row = check(
+    await supabase
+      .from('expenses')
+      .insert({
+        group_id: expense.groupId,
+        description: expense.description.trim(),
+        notes: typeof expense.notes === 'string' ? expense.notes.trim() : '',
+        amount: expense.amount,
+        date: expense.date,
+        paid_by: normaliseEmail(expense.paidBy),
+        category: expense.category ?? null,
+        split_type: expense.splitType,
+        created_by: expense.createdBy,
+      })
+      .select('id')
+      .single(),
+    "Couldn't save the expense",
+  )
+
+  const splitRes = await supabase.from('expense_splits').insert(
+    splits.map((s) => ({
+      expense_id: row.id,
+      group_id: expense.groupId,
+      email: normaliseEmail(s.email),
+      amount: s.amount,
+    })),
+  )
+  if (splitRes.error) {
+    // An expense without its splits would break balances; hide it.
+    await softDeleteExpense(row.id, expense.createdBy).catch(() => {})
+    check(splitRes, "Couldn't save the expense")
   }
-  const expenses = read(KEYS.expenses, [])
-  expenses.push(record)
-  write(KEYS.expenses, expenses)
-  return record
+
+  const saved = check(
+    await supabase.from('expenses').select(EXPENSE_FIELDS).eq('id', row.id).single(),
+  )
+  return toExpense(
+    saved,
+    splits.map((s) => normaliseEmail(s.email)),
+  )
 }
 
-// ---------- moving groups between copies of the app ----------
+// Never removes the row, only flags it.
+export async function softDeleteExpense(expenseId, deletedBy) {
+  const rows = check(
+    await supabase
+      .from('expenses')
+      .update({ is_deleted: true, deleted_at: new Date().toISOString(), deleted_by: deletedBy })
+      .eq('id', expenseId)
+      .select(EXPENSE_FIELDS),
+  )
+  if (!rows.length) throw new Error('Expense not found')
+  return toExpense(rows[0])
+}
+
+// ---------- settlements ----------
 //
-// Each address (e.g. localhost:5173 vs :5174) has its own storage, so a group
-// made at one can't be seen at the other. These let a group be saved to a file
-// at one address and loaded at another.
+// A settlement records that `from` paid `to` an amount (pence) to settle up.
+// Balances add it back in (computeNetBalances), so the matching suggested
+// payment disappears. RLS only lets someone record a settlement they are part of.
+
+const SETTLEMENT_FIELDS =
+  'id, group_id, from_email, to_email, amount, created_by, created_at,' +
+  ' is_deleted, deleted_at, deleted_by'
+
+function toSettlement(row) {
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    from: row.from_email,
+    to: row.to_email,
+    amount: row.amount,
+    createdBy: row.created_by,
+    createdAt: row.created_at,
+    isDeleted: row.is_deleted,
+    deletedAt: row.deleted_at,
+    deletedBy: row.deleted_by,
+  }
+}
+
+// Never returns soft-deleted settlements.
+export async function getSettlements(groupId) {
+  const rows = check(
+    await supabase
+      .from('settlements')
+      .select(SETTLEMENT_FIELDS)
+      .eq('group_id', groupId)
+      .eq('is_deleted', false)
+      .order('created_at', { ascending: true }),
+  )
+  return rows.map(toSettlement)
+}
+
+// ---------- several groups at once ----------
+
+// Supabase caps each response (1000 rows by default), so batched reads page
+// through with .range() rather than risk silently cut-off results.
+const PAGE_SIZE = 1000
+
+async function selectAllPages(buildQuery) {
+  const all = []
+  for (let from = 0; ; from += PAGE_SIZE) {
+    const page = check(await buildQuery().range(from, from + PAGE_SIZE - 1))
+    all.push(...page)
+    if (page.length < PAGE_SIZE) return all
+  }
+}
+
+// Non-deleted expenses and settlements for several groups in two queries
+// (instead of a few per group). `groups` are app groups from getGroupsForUser,
+// whose members give the split order. Returns Map(groupId -> { expenses, settlements }),
+// each list oldest first, the same as getExpenses / getSettlements.
+export async function getBalanceDataForGroups(groups) {
+  const result = new Map(groups.map((g) => [g.id, { expenses: [], settlements: [] }]))
+  const ids = [...result.keys()]
+  if (!ids.length) return result
+
+  const [expenseRows, settlementRows] = await Promise.all([
+    selectAllPages(() =>
+      supabase
+        .from('expenses')
+        .select(EXPENSE_FIELDS)
+        .in('group_id', ids)
+        .eq('is_deleted', false)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true }),
+    ),
+    selectAllPages(() =>
+      supabase
+        .from('settlements')
+        .select(SETTLEMENT_FIELDS)
+        .in('group_id', ids)
+        .eq('is_deleted', false)
+        .order('created_at', { ascending: true })
+        .order('id', { ascending: true }),
+    ),
+  ])
+
+  const memberOrder = new Map(groups.map((g) => [g.id, g.members.map((m) => m.email)]))
+  for (const row of expenseRows) {
+    result.get(row.group_id)?.expenses.push(toExpense(row, memberOrder.get(row.group_id)))
+  }
+  for (const row of settlementRows) {
+    result.get(row.group_id)?.settlements.push(toSettlement(row))
+  }
+  return result
+}
+
+// settlement: { groupId, from (payer email), to (receiver email), amount (pence), createdBy }
+export async function recordSettlement({ groupId, from, to, amount, createdBy }) {
+  const fromEmail = normaliseEmail(from)
+  const toEmail = normaliseEmail(to)
+  if (!Number.isInteger(amount) || amount <= 0) {
+    throw new Error('A settlement must be a positive amount')
+  }
+  if (!fromEmail || !toEmail || fromEmail === toEmail) {
+    throw new Error('A settlement needs two different people')
+  }
+  const row = check(
+    await supabase
+      .from('settlements')
+      .insert({
+        group_id: groupId,
+        from_email: fromEmail,
+        to_email: toEmail,
+        amount,
+        created_by: createdBy,
+      })
+      .select(SETTLEMENT_FIELDS)
+      .single(),
+    "Couldn't record the settlement",
+  )
+  return toSettlement(row)
+}
+
+// ---------- moving groups via a file ----------
+//
+// Group files made by older, browser-only copies of Splitmate can be loaded
+// into Supabase, and groups can still be saved to a file. The file format is
+// unchanged: { app, version, users, groups, expenses } with members and splits
+// inline.
 
 export async function exportGroups(groupIds) {
-  const ids = new Set(groupIds)
-  const groups = read(KEYS.groups, []).filter((g) => ids.has(g.id))
-  const expenses = read(KEYS.expenses, []).filter((e) => ids.has(e.groupId))
+  const ids = [...new Set(groupIds)]
+  if (!ids.length) return { app: 'splitmate', version: 1, users: [], groups: [], expenses: [] }
+
+  const [groupRows, expenseRows] = await Promise.all([
+    supabase.from('groups').select(GROUP_FIELDS).in('id', ids).eq('is_deleted', false),
+    supabase
+      .from('expenses')
+      .select(EXPENSE_FIELDS)
+      .in('group_id', ids)
+      .order('created_at', { ascending: true }),
+  ])
+  const groups = check(groupRows).map(toGroup)
+  const expenses = check(expenseRows).map((row) => toExpense(row))
+
   const userIds = new Set([
     ...groups.flatMap((g) => [g.createdBy, ...g.members.map((m) => m.userId)]),
     ...expenses.flatMap((e) => [e.createdBy, e.deletedBy]),
   ])
-  // Only id, name and email go in the file, so it never carries a password.
-  const users = read(KEYS.users, [])
-    .filter((u) => userIds.has(u.id))
-    .map(({ id, name, email }) => ({ id, name, email }))
-  return { app: 'splitmate', version: 1, users, groups, expenses }
+  userIds.delete(null)
+  userIds.delete(undefined)
+  // Only id, name and email go in the file.
+  const users = userIds.size
+    ? check(
+        await supabase
+          .from('profiles')
+          .select('id, name, email')
+          .in('id', [...userIds]),
+      )
+    : []
+
+  return {
+    app: 'splitmate',
+    version: 1,
+    users,
+    // Member names are looked up fresh on load, so they aren't saved.
+    groups: groups.map((g) => ({ ...g, members: g.members.map(({ name: _n, ...m }) => m) })),
+    expenses,
+  }
 }
 
-// Adds what isn't already here; never overwrites. The same person has a
-// different id at each address, so people are matched by email. Accounts are
-// never created from a file: members without an account here join as pending
-// and become active when they register (see createUser).
+// Adds what isn't already here; never overwrites. User ids in the file are
+// from wherever it was made, so people are matched by email. Accounts are
+// never created from a file: members without an account join as pending and
+// become active when they register. Groups and expenses are added as the
+// current user, who must be one of the group's members to load it.
 export async function importGroups(data) {
   if (data?.app !== 'splitmate' || !Array.isArray(data.groups)) {
     throw new Error("That file isn't a Splitmate group file")
   }
-  const users = read(KEYS.users, [])
-  const groups = read(KEYS.groups, [])
-  const expenses = read(KEYS.expenses, [])
-  write('splitmate.backup-before-import', { users, groups, expenses })
+  const me = await currentUserEmail()
+  const emailByOldId = new Map((data.users ?? []).map((u) => [u.id, normaliseEmail(u.email)]))
 
-  const idMap = {}
-  for (const u of data.users ?? []) {
-    const local = users.find((x) => x.email === normaliseEmail(u.email))
-    if (local) idMap[u.id] = local.id
-  }
-  const fix = (id) => (id ? (idMap[id] ?? id) : id)
+  // Groups the user can already see aren't added again.
+  const fileGroupIds = data.groups.map((g) => g.id).filter(Boolean)
+  const visible = new Set(
+    fileGroupIds.length
+      ? check(await supabase.from('groups').select('id').in('id', fileGroupIds)).map((g) => g.id)
+      : [],
+  )
 
   const added = []
   for (const g of data.groups) {
-    if (groups.some((x) => x.id === g.id)) continue
-    groups.push({
-      ...g,
-      createdBy: fix(g.createdBy),
-      members: g.members.map((m) => {
-        const u = users.find((x) => x.email === m.email)
-        return u
-          ? { ...m, userId: u.id, status: 'active' }
-          : { ...m, userId: null, status: 'pending' }
-      }),
-    })
+    if (visible.has(g.id)) continue
+    const emails = [...new Set((g.members ?? []).map((m) => normaliseEmail(m.email)))]
+    if (!emails.includes(me)) continue
+
+    const res = await supabase
+      .from('groups')
+      .insert({ id: g.id, name: g.name, created_at: g.createdAt })
+      .select('id')
+      .single()
+    // 23505: the id already exists but belongs to a group this user isn't in.
+    if (res.error?.code === '23505') continue
+    check(res, `Couldn't add "${g.name}"`)
+
+    // The user goes first so they're a member before adding everyone else.
+    await insertMembers(g.id, [me, ...emails.filter((e) => e !== me)])
+    visible.add(g.id)
     added.push(g.name)
   }
 
+  // Only expenses for groups the user can now see, and not already present.
+  const candidates = (data.expenses ?? []).filter((e) => visible.has(e.groupId))
+  const existing = new Set(
+    candidates.length
+      ? check(
+          await supabase
+            .from('expenses')
+            .select('id')
+            .in(
+              'id',
+              candidates.map((e) => e.id),
+            ),
+        ).map((e) => e.id)
+      : [],
+  )
+
+  // deleted_by must point at a real profile; map the file's ids via email.
+  const deleterEmails = [
+    ...new Set(candidates.map((e) => emailByOldId.get(e.deletedBy)).filter(Boolean)),
+  ]
+  const profileIdByEmail = new Map(
+    deleterEmails.length
+      ? check(await supabase.from('profiles').select('id, email').in('email', deleterEmails)).map(
+          (p) => [p.email, p.id],
+        )
+      : [],
+  )
+
   let newExpenses = 0
-  for (const e of data.expenses ?? []) {
-    if (expenses.some((x) => x.id === e.id)) continue
-    expenses.push({ ...e, createdBy: fix(e.createdBy), deletedBy: fix(e.deletedBy) })
+  for (const e of candidates) {
+    if (existing.has(e.id)) continue
+    const splits = e.splits ?? []
+    const sum = splits.reduce((total, s) => total + s.amount, 0)
+    if (!splits.length || sum !== e.amount) continue
+
+    const res = await supabase.from('expenses').insert({
+      id: e.id,
+      group_id: e.groupId,
+      description: e.description,
+      notes: e.notes ?? '',
+      amount: e.amount,
+      date: e.date,
+      paid_by: normaliseEmail(e.paidBy),
+      category: e.category ?? null,
+      split_type: e.splitType ?? 'manual',
+      created_at: e.createdAt,
+      is_deleted: !!e.isDeleted,
+      deleted_at: e.isDeleted ? (e.deletedAt ?? new Date().toISOString()) : null,
+      deleted_by: e.isDeleted
+        ? (profileIdByEmail.get(emailByOldId.get(e.deletedBy)) ?? null)
+        : null,
+    })
+    if (res.error?.code === '23505') continue
+    check(res, `Couldn't add "${e.description}"`)
+
+    const splitRes = await supabase.from('expense_splits').insert(
+      splits.map((s) => ({
+        expense_id: e.id,
+        group_id: e.groupId,
+        email: normaliseEmail(s.email),
+        amount: s.amount,
+      })),
+    )
+    if (splitRes.error) {
+      await supabase
+        .from('expenses')
+        .update({ is_deleted: true, deleted_at: new Date().toISOString() })
+        .eq('id', e.id)
+      check(splitRes, `Couldn't add "${e.description}"`)
+    }
     newExpenses++
   }
 
-  write(KEYS.groups, groups)
-  write(KEYS.expenses, expenses)
   return { groups: added, expenses: newExpenses }
-}
-
-// Never removes the record, only flags it.
-export async function softDeleteExpense(expenseId, deletedBy) {
-  const expenses = read(KEYS.expenses, [])
-  const expense = expenses.find((e) => e.id === expenseId)
-  if (!expense) throw new Error('Expense not found')
-  expense.isDeleted = true
-  expense.deletedAt = new Date().toISOString()
-  expense.deletedBy = deletedBy
-  write(KEYS.expenses, expenses)
-  return expense
 }
