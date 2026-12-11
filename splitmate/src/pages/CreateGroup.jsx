@@ -6,6 +6,7 @@ import Avatar from '../components/Avatar.jsx'
 import CloseIcon from '../components/CloseIcon.jsx'
 import MemberBadge from '../components/MemberBadge.jsx'
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
+import { parseAmount } from '../utils/money.js'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -18,6 +19,8 @@ export default function CreateGroup() {
   // [{ email, name, status }] — excludes the creator, who is always added.
   const [members, setMembers] = useState([])
   const [memberError, setMemberError] = useState('')
+  const [budgetInput, setBudgetInput] = useState('')
+  const [budgetError, setBudgetError] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
 
@@ -48,12 +51,22 @@ export default function CreateGroup() {
     e.preventDefault()
     if (!name.trim()) return setError('Please give the group a name')
     setError('')
+    // Blank means no budget; anything else must be a positive amount.
+    let budget = null
+    if (budgetInput.trim()) {
+      budget = parseAmount(budgetInput)
+      if (budget === null) {
+        return setBudgetError('Enter an amount above £0, or leave it blank for no budget.')
+      }
+    }
+    setBudgetError('')
     setSaving(true)
     try {
       const group = await storage.createGroup({
         name,
         creatorId: user.id,
         memberEmails: members.map((m) => m.email),
+        budget,
       })
       navigate(`/group/${group.id}`, { replace: true })
     } catch (err) {
@@ -82,6 +95,41 @@ export default function CreateGroup() {
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
+        </div>
+
+        <div>
+          <label htmlFor="group-budget" className="label">
+            Trip budget <span className="font-normal text-ink-3">(optional)</span>
+          </label>
+          <div className="relative max-w-60">
+            <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-sm text-ink-3">
+              £
+            </span>
+            <input
+              id="group-budget"
+              inputMode="decimal"
+              className={`input pl-7 tabular-nums ${budgetError ? 'border-danger' : ''}`}
+              placeholder="e.g. 2000"
+              value={budgetInput}
+              aria-invalid={!!budgetError || undefined}
+              aria-describedby={
+                budgetError ? 'group-budget-help group-budget-error' : 'group-budget-help'
+              }
+              onChange={(e) => {
+                setBudgetInput(e.target.value)
+                setBudgetError('')
+              }}
+            />
+          </div>
+          {budgetError && (
+            <p id="group-budget-error" className="mt-1.5 text-sm text-danger">
+              {budgetError}
+            </p>
+          )}
+          <p id="group-budget-help" className="mt-2 text-xs text-ink-3">
+            The total the whole group plans to spend. You can change it later in the group’s
+            settings.
+          </p>
         </div>
 
         <div>

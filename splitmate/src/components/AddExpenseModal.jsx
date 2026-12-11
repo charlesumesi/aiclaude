@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import Modal from './Modal.jsx'
 import { formatMoney, parseAmount, penceToInput, splitEqually } from '../utils/money.js'
 import { CATEGORIES, DEFAULT_CATEGORY } from '../utils/categories.js'
+import { budgetAfter, budgetStatus } from '../utils/budget.js'
 
 function todayISO() {
   const d = new Date()
@@ -10,7 +11,15 @@ function todayISO() {
 }
 
 // members: [{ email, label }] — label is the display name ("You", "Bob", or an email)
-export default function AddExpenseModal({ members, currentEmail, onSave, onClose }) {
+// budget (pence or null) and expenses are the group's, for the over-budget warning.
+export default function AddExpenseModal({
+  members,
+  currentEmail,
+  budget = null,
+  expenses = [],
+  onSave,
+  onClose,
+}) {
   const [description, setDescription] = useState('')
   const [notes, setNotes] = useState('')
   const [amountInput, setAmountInput] = useState('')
@@ -26,6 +35,18 @@ export default function AddExpenseModal({ members, currentEmail, onSave, onClose
   const [saving, setSaving] = useState(false)
 
   const amount = parseAmount(amountInput)
+
+  // A warning only: saving is never blocked by the budget.
+  let budgetWarning = ''
+  if (budget && amount) {
+    const before = budgetStatus(budget, expenses)
+    const after = budgetAfter(budget, expenses, amount)
+    if (before.over > 0) {
+      budgetWarning = `The group is already ${formatMoney(before.over)} over budget.`
+    } else if (after.over > 0) {
+      budgetWarning = `This will take the group ${formatMoney(after.over)} over budget.`
+    }
+  }
 
   // Keep the split in member order so leftover pennies land predictably.
   const sharers = members.filter((m) => sharedBy.has(m.email)).map((m) => m.email)
@@ -74,7 +95,10 @@ export default function AddExpenseModal({ members, currentEmail, onSave, onClose
       setManualInputs(prefill)
       setManualEdited(false)
     } else {
-      if (manualEdited && !window.confirm('Your custom amounts will be replaced by an equal split.')) {
+      if (
+        manualEdited &&
+        !window.confirm('Your custom amounts will be replaced by an equal split.')
+      ) {
         return
       }
       // Whoever had an amount becomes who shares it.
@@ -185,36 +209,44 @@ export default function AddExpenseModal({ members, currentEmail, onSave, onClose
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label" htmlFor="exp-amount">
-              Total amount
-            </label>
-            <div className="relative">
-              <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-sm text-ink-3">
-                £
-              </span>
+        <div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="exp-amount">
+                Total amount
+              </label>
+              <div className="relative">
+                <span className="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-sm text-ink-3">
+                  £
+                </span>
+                <input
+                  id="exp-amount"
+                  inputMode="decimal"
+                  className="input pl-7 tabular-nums"
+                  placeholder="0.00"
+                  value={amountInput}
+                  onChange={(e) => setAmountInput(e.target.value)}
+                />
+              </div>
+            </div>
+            <div>
+              <label className="label" htmlFor="exp-date">
+                Date
+              </label>
               <input
-                id="exp-amount"
-                inputMode="decimal"
-                className="input pl-7 tabular-nums"
-                placeholder="0.00"
-                value={amountInput}
-                onChange={(e) => setAmountInput(e.target.value)}
+                id="exp-date"
+                type="date"
+                className="input"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
               />
             </div>
           </div>
-          <div>
-            <label className="label" htmlFor="exp-date">
-              Date
-            </label>
-            <input
-              id="exp-date"
-              type="date"
-              className="input"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-            />
+
+          {/* Always rendered (inside this block, so it adds no gap when empty) so
+              screen readers announce the warning when it appears. */}
+          <div aria-live="polite">
+            {budgetWarning && <p className="mt-2 text-sm text-neg">{budgetWarning}</p>}
           </div>
         </div>
 
@@ -339,7 +371,10 @@ export default function AddExpenseModal({ members, currentEmail, onSave, onClose
                 ))}
               </ul>
 
-              <div className="mt-2 flex items-center justify-between gap-3 text-xs" aria-live="polite">
+              <div
+                className="mt-2 flex items-center justify-between gap-3 text-xs"
+                aria-live="polite"
+              >
                 {amount ? (
                   <span
                     className={`tabular-nums ${remaining === 0 ? 'text-ink-3' : 'text-danger'}`}

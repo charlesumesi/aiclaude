@@ -8,6 +8,7 @@ import { formatMoney } from '../utils/money.js'
 import { memberLabel, memberLabelByEmail } from '../utils/members.js'
 import { categoryOf } from '../utils/categories.js'
 import { downloadGroupHistory } from '../utils/groupExport.js'
+import { budgetStatus } from '../utils/budget.js'
 import AddExpenseModal from '../components/AddExpenseModal.jsx'
 import ExpenseDetailModal from '../components/ExpenseDetailModal.jsx'
 import Avatar from '../components/Avatar.jsx'
@@ -159,6 +160,8 @@ function GroupDetailPage() {
   }
 
   const canExport = expenses.some((e) => !e.isDeleted)
+  // null when the group has no budget.
+  const budget = budgetStatus(group.budget, expenses)
 
   async function handleExport() {
     if (!canExport || exporting) return
@@ -245,6 +248,7 @@ function GroupDetailPage() {
           {group.createdAt && `Created ${formatDate(group.createdAt)} · `}
           {expenses.length} {expenses.length === 1 ? 'expense' : 'expenses'}
         </p>
+        {budget && <BudgetProgress status={budget} />}
       </div>
 
       {/* Wide screens: expenses lead on the left; balances, then members, support on the right.
@@ -464,10 +468,53 @@ function GroupDetailPage() {
         <AddExpenseModal
           members={modalMembers}
           currentEmail={me}
+          budget={group.budget}
+          expenses={expenses}
           onSave={handleAddExpense}
           onClose={closeModal}
         />
       )}
+    </div>
+  )
+}
+
+// "£12,400 of £20,000 spent · £7,600 left" with a bar underneath. Over budget,
+// the over figure and the bar turn red; the text says so, so it isn't colour alone.
+function BudgetProgress({ status }) {
+  const { budget, spent, remaining, over, percent } = status
+  const isOver = over > 0
+  const text = `${formatMoney(spent)} of ${formatMoney(budget)} spent · ${
+    isOver ? `${formatMoney(over)} over budget` : `${formatMoney(remaining)} left`
+  }`
+  return (
+    <div className="mt-3 max-w-md">
+      <p className="text-sm text-ink-2">
+        <span className="tabular-nums">
+          {formatMoney(spent)} of {formatMoney(budget)} spent
+        </span>{' '}
+        ·{' '}
+        {isOver ? (
+          <span className="font-semibold tabular-nums text-neg">
+            {formatMoney(over)} over budget
+          </span>
+        ) : (
+          <span className="tabular-nums">{formatMoney(remaining)} left</span>
+        )}
+      </p>
+      <div
+        role="progressbar"
+        aria-label="Trip budget"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(Math.min(percent, 100))}
+        aria-valuetext={text}
+        className="mt-1.5 h-2 overflow-hidden rounded-full bg-line"
+      >
+        <div
+          className={`h-full rounded-full ${isOver ? 'bg-neg' : 'bg-primary'}`}
+          style={{ width: `${Math.min(percent, 100)}%` }}
+        />
+      </div>
     </div>
   )
 }

@@ -4,6 +4,7 @@ import * as storage from '../data/storage.js'
 import { useAsyncData } from '../hooks/useAsyncData.js'
 import { computeNetBalances } from '../utils/balances.js'
 import { formatMoney } from '../utils/money.js'
+import { budgetStatus } from '../utils/budget.js'
 import Avatar from '../components/Avatar.jsx'
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
 
@@ -19,7 +20,11 @@ async function loadDashboard(user) {
       expenses,
       settlements,
     )
-    return { ...group, myBalance: net.get(me) ?? 0 }
+    return {
+      ...group,
+      myBalance: net.get(me) ?? 0,
+      budgetStatus: budgetStatus(group.budget, expenses),
+    }
   })
   return withBalances.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
 }
@@ -50,6 +55,23 @@ function SummaryCard({ label, amount, tone, prefix = '' }) {
         {formatMoney(amount)}
       </p>
     </div>
+  )
+}
+
+// A short budget summary; the balance stays the main figure on the card.
+function BudgetLine({ status }) {
+  if (status.over > 0) {
+    return (
+      <p className="mt-2 text-xs font-semibold tabular-nums text-neg">
+        {formatMoney(status.over)} over budget
+      </p>
+    )
+  }
+  return (
+    <p className="mt-2 text-xs tabular-nums text-ink-3">
+      {/* floor, so "100%" only shows when the budget is fully spent */}
+      {Math.floor(status.percent)}% of {formatMoney(status.budget)} budget
+    </p>
   )
 }
 
@@ -128,6 +150,7 @@ export default function Dashboard() {
                         {g.members.length} {g.members.length === 1 ? 'member' : 'members'}
                       </span>
                     </div>
+                    {g.budgetStatus && <BudgetLine status={g.budgetStatus} />}
                   </div>
                   <GroupBalance amount={g.myBalance} />
                 </Link>
