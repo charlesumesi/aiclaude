@@ -5,8 +5,4 @@ dist
 .claude/prompt-history.log
 .env
 .playwright-mcp
-Git vs GitHub.txt
-GitHub_CLI_Login.png
-Prompt_types.png
-Using_Skills.png
 zfolder
