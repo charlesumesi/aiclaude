@@ -5,3 +5,4 @@ dist
 .claude/prompt-history.log
 .env
 .playwright-mcp
+zfolder
