@@ -5,19 +5,22 @@ import { useAsyncData } from '../hooks/useAsyncData.js'
 import { computeNetBalances } from '../utils/balances.js'
 import { formatMoney } from '../utils/money.js'
 import Avatar from '../components/Avatar.jsx'
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
 
 async function loadDashboard(user) {
   const groups = await storage.getGroupsForUser(user.id)
-  const withBalances = await Promise.all(
-    groups.map(async (group) => {
-      const expenses = await storage.getExpenses(group.id)
-      const net = computeNetBalances(
-        group.members.map((m) => m.email),
-        expenses,
-      )
-      return { ...group, myBalance: net.get(user.email) ?? 0 }
-    }),
-  )
+  // One batched read for every group's expenses and settlements, not a few per group.
+  const byGroup = await storage.getBalanceDataForGroups(groups)
+  const me = storage.normaliseEmail(user.email)
+  const withBalances = groups.map((group) => {
+    const { expenses, settlements } = byGroup.get(group.id)
+    const net = computeNetBalances(
+      group.members.map((m) => m.email),
+      expenses,
+      settlements,
+    )
+    return { ...group, myBalance: net.get(me) ?? 0 }
+  })
   return withBalances.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))
 }
 
@@ -62,11 +65,13 @@ function MemberStack({ members }) {
 }
 
 export default function Dashboard() {
+  useDocumentTitle('Dashboard')
   const { user } = useAuth()
   const { data: groups, loading, error } = useAsyncData(() => loadDashboard(user), [user.id])
 
   if (loading) return <p className="text-sm text-ink-3">Loading…</p>
-  if (error) return <p className="text-sm text-danger">Couldn’t load your groups: {error.message}</p>
+  if (error)
+    return <p className="text-sm text-danger">Couldn’t load your groups: {error.message}</p>
 
   const youOwe = groups.reduce((t, g) => t + Math.min(g.myBalance, 0), 0)
   const owedToYou = groups.reduce((t, g) => t + Math.max(g.myBalance, 0), 0)
@@ -108,7 +113,7 @@ export default function Dashboard() {
             </Link>
           </div>
         ) : (
-          <ul className="grid gap-6 md:grid-cols-2">
+          <ul className="grid grid-cols-1 gap-6 md:grid-cols-2">
             {groups.map((g) => (
               <li key={g.id}>
                 <Link
@@ -119,7 +124,7 @@ export default function Dashboard() {
                     <p className="truncate text-lg text-ink">{g.name}</p>
                     <div className="mt-2 flex items-center gap-2">
                       <MemberStack members={g.members} />
-                      <span className="text-sm text-ink-2">
+                      <span className="text-sm whitespace-nowrap text-ink-2">
                         {g.members.length} {g.members.length === 1 ? 'member' : 'members'}
                       </span>
                     </div>

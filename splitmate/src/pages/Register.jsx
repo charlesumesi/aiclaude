@@ -2,8 +2,10 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import AuthCard from '../components/AuthCard.jsx'
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
 
 export default function Register() {
+  useDocumentTitle('Create Account')
   const { register } = useAuth()
   const navigate = useNavigate()
   const [name, setName] = useState('')

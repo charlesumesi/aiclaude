@@ -4,6 +4,7 @@ import SignInIcon from '../components/SignInIcon.jsx'
 import Avatar from '../components/Avatar.jsx'
 import { formatMoney, splitEqually } from '../utils/money.js'
 import { computeNetBalances, settleDebts } from '../utils/balances.js'
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
 
 // ---------- Sample group, run through the real balance code ----------
 // Synthetic demo data. It is labelled "Sample group" wherever it appears.
@@ -223,6 +224,7 @@ const FEATURES = [
 // ---------- Page ----------
 
 export default function Landing() {
+  useDocumentTitle('Splitmate - Split expenses, not friendships', { full: true })
   return (
     <div className="min-h-screen bg-page">
       <header className="navbar">

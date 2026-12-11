@@ -3,9 +3,11 @@ import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import * as storage from '../data/storage.js'
 import { useAsyncData } from '../hooks/useAsyncData.js'
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
 
 // Save groups to a file at one address and load them at another.
 export default function MoveGroups() {
+  useDocumentTitle('Move Groups')
   const { user } = useAuth()
   const {
     data: groups,
@@ -68,66 +70,75 @@ export default function MoveGroups() {
         </Link>
         <h1 className="mt-3 text-xl text-ink">Move groups</h1>
         <p className="mt-2 text-sm text-ink-2">
-          Groups are saved in this browser at this address ({window.location.host}). To use a
-          group at another address, download it here and load the file there.
+          Groups are saved in this browser at this address ({window.location.host}). To use a group
+          at another address, download it here and load the file there.
+        </p>
+        <p className="mt-2 text-sm text-ink-2">
+          The file includes deleted expenses (they stay deleted when loaded) but not recorded
+          settle-ups.
         </p>
       </div>
 
       <div className="grid gap-8 lg:grid-cols-2">
-      <section className="card space-y-5 px-7 py-7">
-        <h2 className="text-lg text-ink">1. Download groups from here</h2>
-        {loading ? (
-          <p className="text-sm text-ink-3">Loading…</p>
-        ) : loadError ? (
-          <p className="text-sm text-danger">Couldn’t load your groups: {loadError.message}</p>
-        ) : !groups?.length ? (
-          <p className="text-sm text-ink-3">You have no groups at this address.</p>
-        ) : (
-          <>
-            <ul className="divide-y divide-line rounded-lg border border-line">
-              {groups.map((g) => (
-                <li key={g.id}>
-                  <label className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-page">
-                    <input
-                      type="checkbox"
-                      className="h-4 w-4 accent-primary"
-                      checked={picked.has(g.id)}
-                      onChange={() => toggle(g.id)}
-                    />
-                    <span className="text-sm text-ink">{g.name}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              onClick={handleDownload}
-              disabled={!picked.size}
-              className="btn btn-primary"
-            >
-              Download file
-            </button>
-            {downloadError && <p className="text-sm text-danger">{downloadError}</p>}
-          </>
-        )}
-      </section>
+        <section className="card space-y-5 px-7 py-7">
+          <h2 className="text-lg text-ink">1. Download groups from here</h2>
+          {loading ? (
+            <p className="text-sm text-ink-3">Loading…</p>
+          ) : loadError ? (
+            <p className="text-sm text-danger">Couldn’t load your groups: {loadError.message}</p>
+          ) : !groups?.length ? (
+            <p className="text-sm text-ink-3">You have no groups at this address.</p>
+          ) : (
+            <>
+              <ul className="divide-y divide-line rounded-lg border border-line">
+                {groups.map((g) => (
+                  <li key={g.id}>
+                    <label className="flex cursor-pointer items-center gap-3 px-4 py-3 hover:bg-page">
+                      <input
+                        type="checkbox"
+                        className="h-4 w-4 accent-primary"
+                        checked={picked.has(g.id)}
+                        onChange={() => toggle(g.id)}
+                      />
+                      <span className="text-sm text-ink">{g.name}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <button
+                type="button"
+                onClick={handleDownload}
+                disabled={!picked.size}
+                className="btn btn-primary"
+              >
+                Download file
+              </button>
+              {downloadError && <p className="text-sm text-danger">{downloadError}</p>}
+            </>
+          )}
+        </section>
 
-      <section className="card space-y-5 px-7 py-7">
-        <h2 className="text-lg text-ink">2. Load groups into here</h2>
-        <label className="btn btn-secondary cursor-pointer">
-          Choose file…
-          <input type="file" accept=".json,application/json" className="sr-only" onChange={handleFile} />
-        </label>
-        {message && (
-          <p className="text-sm text-ink">
-            {message}{' '}
-            <Link to="/dashboard" className="font-medium text-primary hover:underline">
-              Go to dashboard
-            </Link>
-          </p>
-        )}
-        {error && <p className="text-sm text-danger">{error}</p>}
-      </section>
+        <section className="card space-y-5 px-7 py-7">
+          <h2 className="text-lg text-ink">2. Load groups into here</h2>
+          <label className="btn btn-secondary cursor-pointer">
+            Choose file…
+            <input
+              type="file"
+              accept=".json,application/json"
+              className="sr-only"
+              onChange={handleFile}
+            />
+          </label>
+          {message && (
+            <p className="text-sm text-ink">
+              {message}{' '}
+              <Link to="/dashboard" className="font-medium text-primary hover:underline">
+                Go to dashboard
+              </Link>
+            </p>
+          )}
+          {error && <p className="text-sm text-danger">{error}</p>}
+        </section>
       </div>
     </div>
   )

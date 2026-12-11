@@ -5,10 +5,12 @@ import * as storage from '../data/storage.js'
 import Avatar from '../components/Avatar.jsx'
 import CloseIcon from '../components/CloseIcon.jsx'
 import MemberBadge from '../components/MemberBadge.jsx'
+import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
 export default function CreateGroup() {
+  useDocumentTitle('New Group')
   const { user } = useAuth()
   const navigate = useNavigate()
   const [name, setName] = useState('')
@@ -24,7 +26,8 @@ export default function CreateGroup() {
     setMemberError('')
     if (!email) return
     if (!EMAIL_RE.test(email)) return setMemberError('That doesn’t look like an email address')
-    if (email === user.email) return setMemberError('You’re already in the group')
+    if (email === storage.normaliseEmail(user.email))
+      return setMemberError('You’re already in the group')
     if (members.some((m) => m.email === email)) return setMemberError('Already added')
 
     const existing = await storage.findUserByEmail(email)
@@ -137,8 +140,8 @@ export default function CreateGroup() {
             ))}
           </ul>
           <p className="mt-2 text-xs text-ink-3">
-            People without an account are added as pending. They get access when they register
-            with that email.
+            People without an account are added as pending. They get access when they register with
+            that email.
           </p>
         </div>
 
