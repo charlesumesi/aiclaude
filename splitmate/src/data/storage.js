@@ -33,7 +33,7 @@ function check({ data, error }, message) {
 
 const GROUP_FIELDS =
   'id, name, budget, created_by, created_at, is_deleted, deleted_at, deleted_by,' +
-  ' group_members(email, user_id, status, created_at, profiles(name))'
+  ' group_members(email, user_id, status, created_at, profiles(name, avatar_path))'
 
 const EXPENSE_FIELDS =
   'id, group_id, description, notes, amount, date, paid_by, category, split_type,' +
@@ -46,9 +46,27 @@ function byJoinOrder(a, b) {
   return (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.email.localeCompare(b.email)
 }
 
+const PROFILE_FIELDS = 'id, name, email, created_at, avatar_path'
+
+// Profile photos live in the public Supabase Storage bucket "avatars", at
+// <userId>/<random uuid>.<ext>. profiles.avatar_path holds the current one.
+const AVATAR_BUCKET = 'avatars'
+export const AVATAR_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' }
+export const AVATAR_MAX_BYTES = 2 * 1024 * 1024
+
+function avatarUrl(path) {
+  return path ? supabase.storage.from(AVATAR_BUCKET).getPublicUrl(path).data.publicUrl : null
+}
+
 function toUser(row) {
   if (!row) return null
-  return { id: row.id, name: row.name, email: row.email, createdAt: row.created_at }
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    createdAt: row.created_at,
+    avatarUrl: avatarUrl(row.avatar_path),
+  }
 }
 
 function toGroup(row) {
@@ -69,6 +87,8 @@ function toGroup(row) {
       userId: m.user_id,
       status: m.status,
       name: m.profiles?.name ?? null,
+      // Profile photo URL, or null (no photo, or pending with no account).
+      avatarUrl: avatarUrl(m.profiles?.avatar_path),
     })),
   }
 }
@@ -122,7 +142,7 @@ async function insertMembers(groupId, emails) {
 export async function getUserById(id) {
   const res = await supabase
     .from('profiles')
-    .select('id, name, email, created_at')
+    .select(PROFILE_FIELDS)
     .eq('id', id)
     .maybeSingle()
   return toUser(check(res))
@@ -134,7 +154,7 @@ export async function getUserById(id) {
 export async function findUserByEmail(email) {
   const res = await supabase
     .from('profiles')
-    .select('id, name, email, created_at')
+    .select(PROFILE_FIELDS)
     .eq('email', normaliseEmail(email))
     .maybeSingle()
   return toUser(check(res))
@@ -146,7 +166,88 @@ export async function findUserByEmail(email) {
 export async function syncAuthUser({ id, email, name }) {
   const profile = await getUserById(id).catch(() => null)
   if (profile) return profile
-  return { id, email: normaliseEmail(email), name: name || normaliseEmail(email).split('@')[0] }
+  return {
+    id,
+    email: normaliseEmail(email),
+    name: name || normaliseEmail(email).split('@')[0],
+    avatarUrl: null,
+  }
+}
+
+// ---------- profile ----------
+
+function codedError(message, code) {
+  const err = new Error(message)
+  err.code = code
+  return err
+}
+
+async function updateProfile(userId, changes) {
+  const row = check(
+    await supabase.from('profiles').update(changes).eq('id', userId).select(PROFILE_FIELDS).single(),
+  )
+  return toUser(row)
+}
+
+async function currentAvatarPath(userId) {
+  const row = check(
+    await supabase.from('profiles').select('avatar_path').eq('id', userId).single(),
+  )
+  return row.avatar_path
+}
+
+// Old files are deleted after the profile points elsewhere. A failed delete
+// only leaves a harmless orphan, so errors are ignored.
+async function deleteAvatarFile(path) {
+  if (!path) return
+  await supabase.storage
+    .from(AVATAR_BUCKET)
+    .remove([path])
+    .catch(() => {})
+}
+
+// The email can never change here: only name and avatar_path are updatable.
+export async function updateProfileName(userId, name) {
+  const trimmed = String(name ?? '').trim()
+  if (!trimmed) throw new Error('Please enter your name')
+  if (trimmed.length > 50) throw new Error('Name must be 50 characters or fewer')
+  return updateProfile(userId, { name: trimmed })
+}
+
+export async function uploadAvatar(userId, file) {
+  const ext = AVATAR_TYPES[file?.type]
+  if (!ext) throw codedError('Please choose a JPG, PNG or WebP image', 'avatar_type')
+  if (file.size > AVATAR_MAX_BYTES) {
+    throw codedError('That image is over 2 MB. Please choose a smaller one', 'avatar_size')
+  }
+
+  const oldPath = await currentAvatarPath(userId)
+  const path = `${userId}/${crypto.randomUUID()}.${ext}`
+  check(
+    await supabase.storage.from(AVATAR_BUCKET).upload(path, file, {
+      contentType: file.type,
+      upsert: false,
+      // Safe to cache for a year: every upload gets a new file name.
+      cacheControl: '31536000',
+    }),
+  )
+
+  let updated
+  try {
+    updated = await updateProfile(userId, { avatar_path: path })
+  } catch (err) {
+    await deleteAvatarFile(path)
+    throw err
+  }
+  await deleteAvatarFile(oldPath)
+  return updated
+}
+
+export async function removeAvatar(userId) {
+  const oldPath = await currentAvatarPath(userId)
+  const updated = await updateProfile(userId, { avatar_path: null })
+  await deleteAvatarFile(oldPath)
+  return updated
 }
 
 // ---------- groups ----------
@@ -516,7 +617,7 @@ export async function exportGroups(groupIds) {
     version: 1,
     users,
     // Member names are looked up fresh on load, so they aren't saved.
-    groups: groups.map((g) => ({ ...g, members: g.members.map(({ name: _n, ...m }) => m) })),
+    groups: groups.map((g) => ({ ...g, members: g.members.map(({ name: _n, avatarUrl: _a, ...m }) => m) })),
     expenses,
   }
 }

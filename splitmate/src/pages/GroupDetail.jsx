@@ -11,7 +11,7 @@ import { downloadGroupHistory } from '../utils/groupExport.js'
 import { budgetStatus } from '../utils/budget.js'
 import AddExpenseModal from '../components/AddExpenseModal.jsx'
 import ExpenseDetailModal from '../components/ExpenseDetailModal.jsx'
-import Avatar from '../components/Avatar.jsx'
+import Avatar, { DEFAULT_AVATAR } from '../components/Avatar.jsx'
 import MemberBadge from '../components/MemberBadge.jsx'
 import { useDocumentTitle } from '../hooks/useDocumentTitle.js'
 
@@ -425,7 +425,13 @@ function GroupDetailPage() {
                 const pending = m.status === 'pending'
                 return (
                   <li key={m.email} className="flex items-center gap-3 py-2.5">
-                    <Avatar name={m.name} email={m.email} className={pending ? 'opacity-60' : ''} />
+                    <Avatar
+                      name={m.name}
+                      email={m.email}
+                      src={m.avatarUrl}
+                      fallbackSrc={DEFAULT_AVATAR}
+                      className={`bg-surface ${pending ? 'opacity-60' : ''}`}
+                    />
                     <div className="min-w-0 flex-1">
                       <p
                         className={`truncate text-sm font-medium ${pending ? 'text-ink-2' : 'text-ink'}`}

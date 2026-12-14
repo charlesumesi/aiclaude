@@ -240,7 +240,7 @@ Compact, quiet and clear: one solid button per view, everything else outlined.
 - **Primary:** Ember Orange with white text. Hover changes to Deep Ember over 120ms.
 - **Secondary:** Card White with a Stone Hairline border and Ink text. Hover changes to Warm Paper.
 - **Danger:** Danger Red with white text, for confirming deletion only.
-- **Outlined accent (Sign in / Sign out):** an orange border and orange text on white, with a leading icon. On hover it fills orange with white text.
+- **Outlined accent (Sign in):** an orange border and orange text on white, with a leading icon. On hover it fills orange with white text. (Sign out moved into the account menu.)
 - **Focus:** 2px Ember Orange outline, 2px offset. **Disabled:** 60% opacity with a not-allowed cursor.
 - **Icon button:** 32px square, 8px radius, Faint Ink icon. On hover the background goes Warm Paper and the icon goes Ink.
 
@@ -267,7 +267,8 @@ Small pills (12px/500, 2px × 8px). Active members get Owed Green and pending me
 28px circles in Settled Stone showing initials (11px/600).
 
 ### Navigation
-- **Navbar:** sticky, 56px tall, Card White, with a Navbar Edge bottom border and the navbar lift shadow. The logo is on the left and the outlined Sign in / Sign out button is on the right.
+- **Navbar:** sticky, 56px tall, Card White, with a Navbar Edge bottom border and the navbar lift shadow. The logo is on the left. Signed out, the outlined Sign in button is on the right; signed in, the account menu is.
+- **Account menu:** the trigger is a quiet 8px-radius button (transparent border; hover and open state get a Stone Hairline border on Warm Paper) holding the 28px avatar, the name in Ink (hidden below 640px) and a Slate Ink chevron that turns over when open. The dropdown is 256px wide, Card White, 12px radius, Stone Hairline border plus the navbar lift shadow (it belongs to the navbar's layer), anchored to the right edge. It starts with an identity header (36px avatar, name, email in Slate Ink), then hairline-divided groups: Profile and Reports, then Sign out. Rows are 14px with 16px stroke icons in Slate Ink; hover and keyboard focus fill Warm Paper; the current page's row is Ember Orange. It opens with a 160ms ease-out drop and scale from the top-right corner (none under reduced motion).
 - **Logo:** the banknote mascot (about 40px tall) plus the wordmark at 30px/800 with tight tracking: "Split" in Wordmark Red, "mate" in Ink.
 
 ### Modal
@@ -283,7 +284,7 @@ A centred white dialog up to 480px wide with a 16px radius and 24px padding. Its
 - **Do** pair every balance colour with explicit wording.
 
 ### Don't:
-- **Don't** add drop shadows to cards or use gradients. The navbar is the only shadowed element.
+- **Don't** add drop shadows to cards or use gradients. The navbar, and the account menu that drops from it, are the only shadowed elements.
 - **Don't** use orange for anything other than actions, links, focus and active states.
 - **Don't** use the money colours outside balance states, or Wordmark Red outside the logo.
 - **Don't** introduce text sizes outside the six-step scale, or a second typeface.
