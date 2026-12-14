@@ -57,7 +57,11 @@ export function AuthProvider({ children }) {
         const appUser = await toAppUser(session?.user ?? null)
         if (cancelled) return
         setUser((prev) =>
-          prev?.id === appUser?.id && prev?.name === appUser?.name ? prev : appUser,
+          prev?.id === appUser?.id &&
+          prev?.name === appUser?.name &&
+          prev?.avatarUrl === appUser?.avatarUrl
+            ? prev
+            : appUser,
         )
         setLoading(false)
       }, 0)
@@ -108,9 +112,87 @@ export function AuthProvider({ children }) {
     setUser(null)
   }, [])
 
+  // Profile changes (Profile page). Each one sets the new user object, which
+  // is what makes the navbar show the new name or photo straight away.
+  const userId = user?.id
+  const userEmail = user?.email
+
+  const updateName = useCallback(
+    async (name) => {
+      const updated = await storage.updateProfileName(userId, name)
+      setUser(updated)
+      // Best effort: keeps the metadata fallback in syncAuthUser in step.
+      supabase.auth.updateUser({ data: { name: updated.name } }).catch(() => {})
+      return updated
+    },
+    [userId],
+  )
+
+  const updatePhoto = useCallback(
+    async (file) => {
+      const updated = await storage.uploadAvatar(userId, file)
+      setUser(updated)
+      return updated
+    },
+    [userId],
+  )
+
+  const removePhoto = useCallback(async () => {
+    const updated = await storage.removeAvatar(userId)
+    setUser(updated)
+    return updated
+  }, [userId])
+
+  // Checks the current password by signing in with it (which also gives the
+  // fresh session Supabase's "secure password change" needs), then sets the
+  // new one and signs out every other device. Errors carry `field`
+  // ('current' or 'next') when they belong to one input.
+  const changePassword = useCallback(
+    async (current, next) => {
+      const fieldError = (field, message) => {
+        const err = new Error(message)
+        err.field = field
+        return err
+      }
+
+      const signIn = await supabase.auth.signInWithPassword({ email: userEmail, password: current })
+      if (signIn.error) {
+        if (signIn.error.code === 'invalid_credentials') {
+          throw fieldError('current', 'Current password is incorrect')
+        }
+        throw friendlyError(signIn.error)
+      }
+
+      const { error } = await supabase.auth.updateUser({ password: next })
+      if (error) {
+        if (error.code === 'same_password') {
+          throw fieldError('next', 'Your new password must be different from your current one')
+        }
+        if (error.code === 'weak_password') {
+          throw fieldError('next', 'This password is too easy to guess. Choose another')
+        }
+        throw friendlyError(error)
+      }
+
+      // The password did change even if this fails, so don't report an error.
+      await supabase.auth.signOut({ scope: 'others' }).catch(() => {})
+    },
+    [userEmail],
+  )
+
   const value = useMemo(
-    () => ({ user, loading, login, register, logout }),
-    [user, loading, login, register, logout],
+    () => ({
+      user,
+      loading,
+      login,
+      register,
+      logout,
+      updateName,
+      updatePhoto,
+      removePhoto,
+      changePassword,
+    }),
+    [user, loading, login, register, logout, updateName, updatePhoto, removePhoto, changePassword],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

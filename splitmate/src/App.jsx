@@ -11,6 +11,7 @@ import GroupDetail from './pages/GroupDetail.jsx'
 import GroupSettings from './pages/GroupSettings.jsx'
 import MoveGroups from './pages/MoveGroups.jsx'
 import Reports from './pages/Reports.jsx'
+import Profile from './pages/Profile.jsx'
 
 export default function App() {
   return (
@@ -29,6 +30,7 @@ export default function App() {
             <Route path="/group/:id" element={<GroupDetail />} />
             <Route path="/group/:id/settings" element={<GroupSettings />} />
             <Route path="/move-groups" element={<MoveGroups />} />
+            <Route path="/profile" element={<Profile />} />
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />

@@ -322,6 +322,16 @@
     }
   }
 
+  /* Navbar account menu: drops from the trigger's corner. */
+  .menu-pop {
+    animation: menu-pop 160ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .menu-pop {
+      animation: none;
+    }
+  }
+
   .section-title {
     margin-bottom: 12px;
     font-size: 18px;
@@ -335,5 +345,12 @@
   from {
     opacity: 0;
     transform: translateY(10px);
+  }
+}
+
+@keyframes menu-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
   }
 }
