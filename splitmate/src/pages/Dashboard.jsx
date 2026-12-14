@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom'
+import { useRef } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext.jsx'
 import * as storage from '../data/storage.js'
 import { useAsyncData } from '../hooks/useAsyncData.js'
@@ -23,6 +24,8 @@ async function loadDashboard(user) {
     return {
       ...group,
       myBalance: net.get(me) ?? 0,
+      // Settled = everyone is even. A group with no expenses has nothing settled yet, so it stays Active.
+      settled: expenses.length > 0 && [...net.values()].every((n) => n === 0),
       budgetStatus: budgetStatus(group.budget, expenses),
     }
   })
@@ -86,10 +89,74 @@ function MemberStack({ members }) {
   )
 }
 
+const TABS = [
+  { key: 'active', label: 'Active', empty: 'No groups with balances to settle.' },
+  {
+    key: 'settled',
+    label: 'Settled',
+    empty: 'No settled groups yet. A group moves here once everyone is even.',
+  },
+]
+
+// WAI-ARIA tabs with automatic activation: arrows, Home and End move and select.
+function GroupTabs({ selected, counts, onSelect }) {
+  const refs = useRef({})
+  function onKeyDown(e) {
+    const i = TABS.findIndex((t) => t.key === selected)
+    const next = {
+      ArrowRight: (i + 1) % TABS.length,
+      ArrowLeft: (i - 1 + TABS.length) % TABS.length,
+      Home: 0,
+      End: TABS.length - 1,
+    }[e.key]
+    if (next === undefined) return
+    e.preventDefault()
+    onSelect(TABS[next].key)
+    refs.current[TABS[next].key]?.focus()
+  }
+  return (
+    <div
+      role="tablist"
+      aria-label="Your groups"
+      className="flex gap-6 border-b border-line"
+      onKeyDown={onKeyDown}
+    >
+      {TABS.map((t) => {
+        const isSelected = t.key === selected
+        return (
+          <button
+            key={t.key}
+            ref={(el) => (refs.current[t.key] = el)}
+            type="button"
+            role="tab"
+            id={`groups-tab-${t.key}`}
+            aria-selected={isSelected}
+            aria-controls="groups-panel"
+            tabIndex={isSelected ? 0 : -1}
+            onClick={() => onSelect(t.key)}
+            className={`-mb-px border-b-2 pb-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary ${
+              isSelected
+                ? 'border-primary text-primary'
+                : 'border-transparent text-ink-2 hover:text-ink'
+            }`}
+          >
+            {t.label} <span className="tabular-nums">({counts[t.key]})</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function Dashboard() {
   useDocumentTitle('Dashboard')
   const { user } = useAuth()
   const { data: groups, loading, error } = useAsyncData(() => loadDashboard(user), [user.id])
+  // The tab lives in the URL (?tab=settled), so Back from a group returns to the same tab.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const tab = searchParams.get('tab') === 'settled' ? 'settled' : 'active'
+  const selectTab = (key) =>
+    setSearchParams(key === 'active' ? {} : { tab: key }, { replace: true })
 
   if (loading) return <p className="text-sm text-ink-3">Loading…</p>
   if (error)
@@ -98,6 +165,11 @@ export default function Dashboard() {
   const youOwe = groups.reduce((t, g) => t + Math.min(g.myBalance, 0), 0)
   const owedToYou = groups.reduce((t, g) => t + Math.max(g.myBalance, 0), 0)
   const net = owedToYou + youOwe
+  const counts = {
+    active: groups.filter((g) => !g.settled).length,
+    settled: groups.filter((g) => g.settled).length,
+  }
+  const shown = groups.filter((g) => (tab === 'settled') === g.settled)
 
   return (
     <div className="space-y-10">
@@ -135,28 +207,44 @@ export default function Dashboard() {
             </Link>
           </div>
         ) : (
-          <ul className="grid grid-cols-1 gap-6 md:grid-cols-2">
-            {groups.map((g) => (
-              <li key={g.id}>
-                <Link
-                  to={`/group/${g.id}`}
-                  className="card flex h-full items-center justify-between gap-4 px-6 py-6 transition-colors hover:border-ink-3"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-lg text-ink">{g.name}</p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <MemberStack members={g.members} />
-                      <span className="text-sm whitespace-nowrap text-ink-2">
-                        {g.members.length} {g.members.length === 1 ? 'member' : 'members'}
-                      </span>
-                    </div>
-                    {g.budgetStatus && <BudgetLine status={g.budgetStatus} />}
-                  </div>
-                  <GroupBalance amount={g.myBalance} />
-                </Link>
-              </li>
-            ))}
-          </ul>
+          <>
+            <GroupTabs selected={tab} counts={counts} onSelect={selectTab} />
+            <div
+              role="tabpanel"
+              id="groups-panel"
+              aria-labelledby={`groups-tab-${tab}`}
+              className="mt-6"
+            >
+              {shown.length === 0 ? (
+                <div className="card py-12 text-center">
+                  <p className="text-sm text-ink-3">{TABS.find((t) => t.key === tab).empty}</p>
+                </div>
+              ) : (
+                <ul className="grid grid-cols-1 gap-6 md:grid-cols-2">
+                  {shown.map((g) => (
+                    <li key={g.id}>
+                      <Link
+                        to={`/group/${g.id}`}
+                        className="card flex h-full items-center justify-between gap-4 px-6 py-6 transition-colors hover:border-ink-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-lg text-ink">{g.name}</p>
+                          <div className="mt-2 flex items-center gap-2">
+                            <MemberStack members={g.members} />
+                            <span className="text-sm whitespace-nowrap text-ink-2">
+                              {g.members.length} {g.members.length === 1 ? 'member' : 'members'}
+                            </span>
+                          </div>
+                          {g.budgetStatus && <BudgetLine status={g.budgetStatus} />}
+                        </div>
+                        <GroupBalance amount={g.myBalance} />
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </>
         )}
       </section>
     </div>
