@@ -111,3 +111,40 @@ It's like a building receptionist who will only look up residents you already kn
 **Gotcha**
 
 The badge on the form is a guess limited by what you're allowed to see, not the truth. Making it accurate means letting any signed-in user ask "is this email registered?", which leaks who has an account (account enumeration). That's a deliberate trade-off, not a simple bug fix.
+
+---
+
+## Where git history lives (and why a worktree folder is safe to delete)
+
+_2026-12-14 · splitmate · splitmate/.claude/worktrees/lucid-hodgkin-334624_
+
+**Analogy**
+
+The history is a library's archive in the basement (the hidden `.git` folder). Your `splitmate` folder is one reading desk upstairs with the current edition laid out on it. A worktree is a second reading desk in another room, borrowing from the same archive. Clearing away the second desk doesn't touch the archive. Every edition is still in the basement.
+
+**Diagram**
+
+```
+ C:\Users\Temp\aiclaude\
+ ├── .git\                 ◀── THE history: every commit, every branch
+ │                              (also copied to GitHub when you push)
+ ├── splitmate\            ◀── desk 1: main checkout, on branch main
+ └── splitmate\.claude\worktrees\lucid-hodgkin-334624\
+                            ◀── desk 2: a worktree, borrows from .git above
+                                (only has a small .git FILE pointing back)
+
+ delete desk 2  →  .git\ untouched  →  all commits still in `git log`
+ delete a branch →  only the NAME goes; merged commits stay in main
+```
+
+**Walkthrough**
+
+1. Every commit lives in `aiclaude\.git`, plus GitHub once it's pushed. Folders of files are only *views* of one commit.
+2. A worktree is a second view, so two sessions can work on different branches at once without disturbing each other. It shares the same `.git`.
+3. Merging a branch into `main` puts its commits into `main`'s history. `git log` on main shows them, with the merge commit tying them together.
+4. A branch is just a name tag pointing at a commit. Once merged, deleting the tag loses nothing: the commits are reachable from `main`.
+5. So the worktree folder can be deleted (`git worktree remove <path>`, or archiving the session in the Claude app). Only files that were never committed are lost, such as logs, a copied `.env` or a `launch.json`.
+
+**Gotcha**
+
+Don't delete a worktree folder by hand while it has uncommitted or unpushed work; that work exists nowhere else. And deleting the folder with Explorer instead of `git worktree remove` leaves a stale entry behind; `git worktree prune` cleans it up.
