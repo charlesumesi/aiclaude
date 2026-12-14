@@ -139,7 +139,7 @@ The history is a library's archive in the basement (the hidden `.git` folder). Y
 
 **Walkthrough**
 
-1. Every commit lives in `aiclaude\.git`, plus GitHub once it's pushed. Folders of files are only *views* of one commit.
+1. Every commit lives in `aiclaude\.git`, plus GitHub once it's pushed. Folders of files are only _views_ of one commit.
 2. A worktree is a second view, so two sessions can work on different branches at once without disturbing each other. It shares the same `.git`.
 3. Merging a branch into `main` puts its commits into `main`'s history. `git log` on main shows them, with the merge commit tying them together.
 4. A branch is just a name tag pointing at a commit. Once merged, deleting the tag loses nothing: the commits are reachable from `main`.
@@ -148,3 +148,82 @@ The history is a library's archive in the basement (the hidden `.git` folder). Y
 **Gotcha**
 
 Don't delete a worktree folder by hand while it has uncommitted or unpushed work; that work exists nowhere else. And deleting the folder with Explorer instead of `git worktree remove` leaves a stale entry behind; `git worktree prune` cleans it up.
+
+---
+
+## What a GitHub pull request shows (and what it doesn't)
+
+_2026-12-14 · aiclaude · GitHub PR #3 (Profile page, member photos and account menu)_
+
+**Analogy**
+
+A pull request is like handing in a marked-up copy of a document with a cover note. The marked-up copy, showing what was crossed out and what was added, is produced for you automatically. The cover note explaining _why_ you made the changes is something a person (or Claude) has to write.
+
+**Diagram**
+
+```
+ branch: claude/lucid-hodgkin-334624        branch: main
+        │                                        │
+        └────────── Pull Request #3 ─────────────┘
+                         │
+   ┌─────────────────────┼─────────────────────────────┐
+   │ AUTOMATIC           │                             │ WRITTEN BY SOMEONE
+   │ • Files changed: red/green diff, line by line     │ • Title + description
+   │ • Commits list                                    │ • Review comments
+   │ • +/- line counts per file                        │ • AI review summaries
+   │ • Checks (CI), merge conflicts                    │   (only if an app such as
+   │                                                   │    Claude or Copilot is set up)
+   └───────────────────────────────────────────────────┘
+                         │  merge
+                         ▼
+        PR page stays forever as the record of that change
+```
+
+**Walkthrough**
+
+1. You push a branch and open a PR asking to merge it into `main`.
+2. GitHub compares the two branches and builds the **Files changed** tab: every changed line, red for removed and green for added. Nobody writes this; it's computed.
+3. The **Commits** tab lists each commit with its message, and **Checks** shows any automated tests.
+4. The **Conversation** tab holds the description. GitHub doesn't write it: the author does. When Claude opens a PR it writes a summary there.
+5. Reviewers can comment on individual lines. An AI reviewer adds a written review only if one is installed on the repo.
+6. After merging, the PR page stays as a permanent record, linked from the merge commit. From the terminal: `gh pr view 3` for the description, `gh pr diff 3` for the changes.
+7. Your own comments go on the same PR page, no matter who opened it (Claude, the terminal or the website). It's one shared page. On the website: type in the box at the bottom of **Conversation** for a general note, or hover over a line in **Files changed** and click the blue **+** to comment on that line. From the terminal: `gh pr comment 3 --body "..."` for a general note, `gh pr review 3 --comment --body "..."` (or `--approve` / `--request-changes`) for a review, and `gh pr edit 3 --body "..."` to rewrite the description. `gh` can't comment on individual lines; use the website for that. Merged PRs still accept comments.
+
+**Gotcha**
+
+The diff says _what_ changed, never _why_. A PR with an empty description is just a wall of red and green. Also, pushing straight to `main` (as with the skills log commit) creates no PR at all: there is only the commit and its diff, with no page to discuss or review it.
+
+---
+
+## Why saved answers lose their terminal colours (and which formats keep colour)
+
+_2026-12-14 · aiclaude · splitmate/zfolder/commenting_on_pull_requests.md_
+
+**Analogy**
+
+Markdown is sheet music: it says "loud here" (`**bold**`) and "this is code" (backticks), but not which instrument plays it. The terminal is the band that performs it, choosing the actual colours. Saving the Markdown saves the sheet music, not the recording.
+
+**Diagram**
+
+```
+ Claude writes Markdown ──▶ Claude Code renders it ──▶ ANSI colour codes ──▶ terminal theme
+   **bold**, `code`          (decides: code = colour X,    \e[1m ... \e[0m     picks the real
+                              headings = bold, ...)                            RGB colours
+
+ Save as .md    → keeps the structure only; each viewer picks its own colours
+ Save as .html  → colours fixed with CSS; opens the same in any browser   ◀ best fit
+ Save as .ans   → raw ANSI codes; colours only when `cat`-ed in a terminal
+ .pdf / .docx   → fixed colours, but harder to edit or produce
+```
+
+**Walkthrough**
+
+1. Claude's answer is plain Markdown text. It contains no colour information at all.
+2. Claude Code turns the Markdown into ANSI escape codes ("bold on", "colour 6") as it prints.
+3. The terminal maps those codes to real colours using its theme. The same answer looks different in another theme or terminal.
+4. So no file can capture "the colours" except by fixing specific ones. HTML with CSS does this best: set a dark background, monospace font and a colour per element (headings, code, bold).
+5. Viewers of the `.md` file (VS Code preview, GitHub) apply their own styling, which is why it looks different there.
+
+**Gotcha**
+
+Raw ANSI codes saved to a file look like gibberish (`[1m`, `[36m`) in Notepad or VS Code. They only show colour when printed back in a terminal. And "the same colours" can only be approximated: they come from your terminal theme, not from Claude.
