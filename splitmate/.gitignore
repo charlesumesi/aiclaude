@@ -3,6 +3,7 @@ dist
 *.local
 .claude/bash-history.log
 .claude/prompt-history.log
+.claude/launch.json
 .env
 .playwright-mcp
 zfolder
